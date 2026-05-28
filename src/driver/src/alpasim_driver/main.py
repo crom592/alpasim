@@ -846,7 +846,72 @@ class EgoDriverService(EgodriverServiceServicer):
     async def submit_recording_ground_truth(
         self, request: GroundTruthRequest, context: grpc.aio.ServicerContext
     ) -> Empty:
-        logger.debug("Ground truth received but not used by driver")
+        # KADaP PoC: pre-seed pose history with GT's leading window so the
+        # Alpamayo 1.5 1500ms requirement is met from cycle 0 instead of cycle 15.
+        # Upstream ignores GT here (metrics path only); this opt-in seeding lets
+        # the closed-loop demo show real driver inference within short OSS clips.
+        session = self._sessions.get(request.session_uuid)
+        if session is None:
+            return Empty()
+        gt_poses = list(request.ground_truth.trajectory.poses)
+        if not gt_poses:
+            return Empty()
+
+        REQUIRED_SPAN_US = 1_600_000  # 1.5s required + 100ms margin
+        MAX_SEED = 32  # cap to ~3.2s @10Hz to keep buffer compact
+
+        if session.poses:
+            latest = max(p.timestamp_us for p in session.poses)
+            earliest = min(p.timestamp_us for p in session.poses)
+            if (latest - earliest) >= REQUIRED_SPAN_US:
+                return Empty()  # already enough history; subsequent GT pushes are no-ops
+            past_gt = [p for p in gt_poses if p.timestamp_us < earliest]
+        else:
+            past_gt = [p for p in gt_poses if p.timestamp_us < gt_poses[-1].timestamp_us]
+
+        if not past_gt:
+            return Empty()
+
+        seed = past_gt[-MAX_SEED:]
+        session.add_egoposes(Trajectory(poses=seed))
+
+        # If past GT alone doesn't span 1.5s (typical for small `time_start_offset_us`),
+        # synthesise additional pose-history samples by cloning the earliest GT pose
+        # backwards in 100 ms steps. The model only consumes (xyz, rot) deltas at fixed
+        # 100 ms cadence; cloned static history reads as "ego was stopped before t0"
+        # which is acceptable for the closed-loop demo's first 1.5 s warmup.
+        seed_earliest = seed[0].timestamp_us
+        seed_latest = seed[-1].timestamp_us
+        present_span = seed_latest - seed_earliest
+        synth_count = 0
+        if present_span < REQUIRED_SPAN_US:
+            STEP_US = 100_000  # 100 ms
+            n_needed = (REQUIRED_SPAN_US - present_span) // STEP_US + 1
+            base_pose = seed[0]
+            synth_poses = []
+            for i in range(1, int(n_needed) + 1):
+                synth_ts = seed_earliest - i * STEP_US
+                clone = PoseAtTime(
+                    timestamp_us=int(synth_ts),
+                    pose=base_pose.pose,  # clone position+rotation
+                )
+                synth_poses.append(clone)
+            # add_egoposes sorts by timestamp internally
+            session.add_egoposes(Trajectory(poses=synth_poses))
+            synth_count = len(synth_poses)
+
+        gt_span_us = gt_poses[-1].timestamp_us - gt_poses[0].timestamp_us
+        logger.info(
+            "KADaP pose-seed: received %d GT poses (span %.1fs), injected %d past + "
+            "synthesised %d backward (buffer now %d poses, span %.0fms)",
+            len(gt_poses),
+            gt_span_us / 1e6,
+            len(seed),
+            synth_count,
+            len(session.poses),
+            (max(p.timestamp_us for p in session.poses)
+             - min(p.timestamp_us for p in session.poses)) / 1e3,
+        )
         return Empty()
 
     def _check_frames_ready(self, session: Session) -> bool:

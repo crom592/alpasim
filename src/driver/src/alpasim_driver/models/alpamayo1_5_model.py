@@ -71,9 +71,21 @@ class Alpamayo15Model(AlpamayoBaseModel):
         """
         logger.info("Loading Alpamayo 1.5 checkpoint from %s", checkpoint_path)
 
-        model = Alpamayo1_5.from_pretrained(checkpoint_path, dtype=self.DTYPE).to(
-            device
-        )
+        # KADaP PoC workaround for `RuntimeError: cu_seqlens_q must have shape
+        # (batch_size + 1)` raised by `kernels-community/flash-attn` (used because
+        # native `flash_attn` isn't installed). Override the checkpoint's
+        # `attn_implementation` to torch SDPA, which handles the variable-length
+        # batch shapes the driver session produces. Accuracy parity vs flash-attn
+        # is acceptable for the PoC closed-loop demo. Override via env var.
+        import os as _os
+        attn_impl = _os.environ.get("KADAP_ATTN_IMPL", "sdpa")
+        logger.info("Using attn_implementation=%s for Alpamayo 1.5", attn_impl)
+
+        model = Alpamayo1_5.from_pretrained(
+            checkpoint_path,
+            dtype=self.DTYPE,
+            attn_implementation=attn_impl,
+        ).to(device)
         processor = helper.get_processor(model.tokenizer)
 
         self._use_classifier_free_guidance_nav = use_classifier_free_guidance_nav
