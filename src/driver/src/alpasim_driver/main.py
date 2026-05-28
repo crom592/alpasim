@@ -172,6 +172,11 @@ class Session:
     poses: list[PoseAtTime] = field(default_factory=list)
     dynamic_states: list[tuple[int, DynamicState]] = field(default_factory=list)
     current_command: DriveCommand = DriveCommand.STRAIGHT  # Default to straight
+    # KADaP PoC: V2X natural-language instruction propagated via env at
+    # Session.create. Empty/None → unconditioned inference. Stays constant
+    # for the session lifetime (env-var path; per-cycle V2X would require
+    # proto changes).
+    nav_text: str | None = None
 
     @staticmethod
     def create(
@@ -252,6 +257,7 @@ class Session:
                 subsample_factor=subsample_factor,
             )
 
+        nav_text = os.environ.get("KADAP_NAV_TEXT", "").strip() or None
         session = Session(
             uuid=request.session_uuid,
             seed=request.random_seed,
@@ -262,7 +268,14 @@ class Session:
             camera_specs=camera_specs,
             rectification_cfg=cfg.rectification,
             rectifiers=rectifiers,
+            nav_text=nav_text,
         )
+        if nav_text:
+            logger.info(
+                "KADaP nav_text injected for session %s: %r",
+                request.session_uuid,
+                nav_text,
+            )
 
         return session
 
@@ -727,6 +740,7 @@ class EgoDriverService(EgodriverServiceServicer):
                     speed=speed,
                     acceleration=acceleration,
                     ego_pose_history=job.session.poses,
+                    nav_text=job.session.nav_text,
                 )
             )
         return self._model.predict_batch(inputs)

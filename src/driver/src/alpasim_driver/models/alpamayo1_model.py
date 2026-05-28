@@ -81,6 +81,13 @@ class Alpamayo1Model(AlpamayoBaseModel):
             temperature=temperature,
         )
 
-    def _create_chat_message(self, image_frames: torch.Tensor) -> list:
-        """Create chat message using Alpamayo 1's helper (no camera indices)."""
+    def _create_chat_message(
+        self, image_frames: torch.Tensor, nav_text: str | None = None
+    ) -> list:
+        """Create chat message using Alpamayo 1's helper (no camera indices).
+
+        ``nav_text`` accepted but ignored — Alpamayo 1's helper.create_message
+        doesn't take a nav_text parameter in the same form. Keep the kwarg
+        for hook-signature compatibility with the base class.
+        """
         return self._helper.create_message(image_frames.flatten(0, 1))

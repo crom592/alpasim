@@ -53,6 +53,10 @@ class PredictionInput:
     speed: float  # m/s
     acceleration: float  # m/s²
     ego_pose_history: list[Any]  # list[PoseAtTime]
+    # KADaP PoC: optional natural-language navigation instruction (e.g. "Turn
+    # left in 11m") that becomes Alpamayo's `nav_text` chat-message field via
+    # helper.create_message. Empty/None means no nav conditioning (baseline).
+    nav_text: str | None = None
 
 
 @dataclass

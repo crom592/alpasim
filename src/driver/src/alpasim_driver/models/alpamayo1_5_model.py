@@ -105,8 +105,16 @@ class Alpamayo15Model(AlpamayoBaseModel):
         if use_classifier_free_guidance_nav:
             logger.info("CFG nav sampling enabled (requires ~60 GB VRAM)")
 
-    def _create_chat_message(self, image_frames: torch.Tensor) -> list:
-        """Create chat message with camera indices for Alpamayo 1.5."""
+    def _create_chat_message(
+        self, image_frames: torch.Tensor, nav_text: str | None = None
+    ) -> list:
+        """Create chat message with camera indices for Alpamayo 1.5.
+
+        ``nav_text`` is the optional V2X natural-language instruction. When
+        present, helper.create_message wraps it as
+        ``<|route_start|>{nav_text}<|route_end|>`` in the chat sequence —
+        same path used by the open-loop POC's run_one_condition.
+        """
         # Sort camera IDs by index (same order used in _preprocess_images)
         sorted_camera_ids = sorted(
             self._camera_ids, key=lambda cam_id: CAMERA_NAME_TO_INDEX[cam_id]
@@ -115,6 +123,10 @@ class Alpamayo15Model(AlpamayoBaseModel):
             [CAMERA_NAME_TO_INDEX[cam_id] for cam_id in sorted_camera_ids]
         )
 
+        if nav_text:
+            return self._helper.create_message(
+                image_frames.flatten(0, 1), camera_indices, nav_text=nav_text
+            )
         return self._helper.create_message(image_frames.flatten(0, 1), camera_indices)
 
     def _run_inference(
